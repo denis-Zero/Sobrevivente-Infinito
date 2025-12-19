@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Sobrevivente Infinito</title>
+    <style>
+        /* Estilos gerais para a página */
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #1a1a1a;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            color: white;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+        }
+
+        /* Estilo para o canvas do jogo */
+        canvas {
+            display: block;
+            background-color: #2c2c2c;
+            border-radius: 8px;
+            box-shadow: 0 0 20px rgba(0, 0, 0, 0.5);
+            touch-action: none; /* Desabilita zoom e pan com toque */
+        }
+
+        /* Contêiner para a interface do usuário (modais) */
+        .ui-container {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            pointer-events: none; /* Permite cliques através do contêiner */
+            z-index: 10;
+        }
+
+        /* Estilo base para os modais */
+        .modal {
+            background-color: rgba(20, 20, 20, 0.9);
+            padding: 30px;
+            border-radius: 15px;
+            border: 2px solid #4a90e2;
+            box-shadow: 0 5px 25px rgba(0, 0, 0, 0.7);
+            text-align: center;
+            display: none; /* Escondido por padrão */
+            flex-direction: column;
+            gap: 15px;
+            pointer-events: all; /* Habilita eventos de clique no modal */
+            max-width: 90%;
+        }
+
+        .modal h2 {
+            margin: 0;
+            color: #4a90e2;
+            font-size: 2em;
+        }
+
+        .modal p {
+            margin-top: 0;
+            font-size: 1.2em;
+        }
+        
+        .modal button {
+            background-color: #4a90e2;
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            border-radius: 8px;
+            font-size: 1.1em;
+            cursor: pointer;
+            transition: background-color 0.3s, transform 0.2s;
+            width: 100%;
+        }
+
+        .modal button:hover {
+            background-color: #63a4ff;
+            transform: translateY(-2px);
+        }
+
+        /* Estilos específicos para o modal de aprimoramento */
+        #upgrade-modal .options {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            margin-top: 20px;
+        }
+        
+        #upgrade-modal button {
+            background-color: #34495e;
+            border: 2px solid #5d7a99;
+        }
+        #upgrade-modal button:hover {
+             background-color: #4e6a85;
+        }
+
+        #leaderboard {
+            text-align: left;
+            margin-top: 10px;
+        }
+        #leaderboard h3 {
+            margin: 0 0 8px 0;
+            font-size: 1.4em;
+            color: #f1c40f;
+        }
+        #leaderboard-list {
+            padding-left: 20px;
+            margin: 0;
+        }
+        #leaderboard-list li {
+            margin: 4px 0;
+            font-size: 1em;
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <!-- Contêiner para todos os modais da UI -->
+    <div class="ui-container">
+        <!-- Modal para a tela de 'Game Over' -->
+        <div id="gameOver-modal" class="modal">
+            <h2>Fim de Jogo</h2>
+            <p>Sua pontuação final: <span id="finalScore">0</span></p>
+            <div id="leaderboard">
+                <h3>Ranking de Pontuações</h3>
+                <ol id="leaderboard-list"></ol>
+            </div>
+            <button id="restart-button">Jogar Novamente</button>
+        </div>
+
+        <!-- Modal para as opções de aprimoramento ao subir de nível -->
+        <div id="upgrade-modal" class="modal">
+            <h2>Nível Acima!</h2>
+            <p>Escolha um aprimoramento:</p>
+            <div id="upgrade-options" class="options">
+                <!-- As opções de aprimoramento serão injetadas aqui pelo JS -->
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- CONFIGURAÇÕES E INICIALIZAÇÃO ---
+
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        const gameOverModal = document.getElementById('gameOver-modal');
+        const upgradeModal = document.getElementById('upgrade-modal');
+        const restartButton = document.getElementById('restart-button');
+        const finalScoreEl = document.getElementById('finalScore');
+        const upgradeOptionsContainer = document.getElementById('upgrade-options');
+        const leaderboardListEl = document.getElementById('leaderboard-list');
+        
+        let gameState = {};
+        const keysPressed = {};
+        const joystick = { active: false, base: { x: 0, y: 0 }, stick: { x: 0, y: 0 }, maxRadius: 60, stickRadius: 30, defaultBase: { x: 90, y: 0 } };
+
+        function setDefaultJoystickBase() {
+            joystick.defaultBase.x = 90;
+            joystick.defaultBase.y = canvas.height - 90;
+            if (!joystick.active) {
+                joystick.base.x = joystick.defaultBase.x;
+                joystick.base.y = joystick.defaultBase.y;
+                joystick.stick.x = joystick.base.x;
+                joystick.stick.y = joystick.base.y;
+            }
+        }
+
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            setDefaultJoystickBase();
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // --- OUVINTES DE EVENTOS DE CONTROLE ---
+        window.addEventListener('keydown', (e) => { keysPressed[e.key.toLowerCase()] = true; });
+        window.addEventListener('keyup', (e) => { keysPressed[e.key.toLowerCase()] = false; });
+        canvas.addEventListener('touchstart', (e) => {
+            if (gameState.isGameOver || gameState.isPaused) return;
+            e.preventDefault();
+            const touch = e.touches[0];
+            joystick.base.x = touch.clientX; joystick.base.y = touch.clientY;
+            joystick.stick.x = touch.clientX; joystick.stick.y = touch.clientY;
+            joystick.active = true;
+        });
+        canvas.addEventListener('touchmove', (e) => {
+            if (!joystick.active) return;
+            e.preventDefault();
+            const touch = e.touches[0];
+            const dx = touch.clientX - joystick.base.x; const dy = touch.clientY - joystick.base.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist > joystick.maxRadius) {
+                joystick.stick.x = joystick.base.x + (dx / dist) * joystick.maxRadius;
+                joystick.stick.y = joystick.base.y + (dy / dist) * joystick.maxRadius;
+            } else {
+                joystick.stick.x = touch.clientX; joystick.stick.y = touch.clientY;
+            }
+        });
+        canvas.addEventListener('touchend', (e) => {
+            if (e.touches.length === 0) {
+                joystick.active = false;
+                setDefaultJoystickBase();
+            }
+        });
+
+        // --- CLASSES DO JOGO ---
+
+        class Entity {
+            constructor(x, y, radius, color) { this.x = x; this.y = y; this.radius = radius; this.color = color; }
+            draw() { ctx.beginPath(); ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2); ctx.fillStyle = this.color; ctx.fill(); }
+        }
+        
+        class Player extends Entity {
+            constructor(x, y) {
+                super(x, y, 15, '#4a90e2');
+                this.stats = {
+                    speed: 4, maxHp: 100, damage: 10, fireRate: 25, projectileSpeed: 7, projectileCount: 1,
+                    burnChance: 0, burnDamage: 0, freezeChance: 0, chainChance: 0,
+                    lightning: { active: false, cooldown: 0, timer: 300, damage: 25 }
+                };
+                this.hp = this.stats.maxHp; this.level = 1; this.exp = 0; this.expToNextLevel = 100;
+                this.fireCooldown = 0; this.invincibleTimer = 0; this.score = 0;
+            }
+            
+            update() {
+                this.handleMovement();
+                if (this.fireCooldown > 0) this.fireCooldown--;
+                else if (gameState.enemies.length > 0) { this.shoot(); this.fireCooldown = this.stats.fireRate; }
+                if (this.invincibleTimer > 0) this.invincibleTimer--;
+                if (this.exp >= this.expToNextLevel) this.levelUp();
+                this.handleLightning();
+            }
+
+            handleLightning() {
+                if (!this.stats.lightning.active) return;
+                if (this.stats.lightning.cooldown > 0) {
+                    this.stats.lightning.cooldown--;
+                } else if (gameState.enemies.length > 0) {
+                    this.stats.lightning.cooldown = this.stats.lightning.timer;
+                    const targetEnemy = gameState.enemies[Math.floor(Math.random() * gameState.enemies.length)];
+                    triggerLightning(targetEnemy, this.stats.lightning.damage);
+                }
+            }
+            
+            handleMovement() {
+                let moveX = 0, moveY = 0;
+                if (keysPressed['w'] || keysPressed['arrowup']) moveY -= 1;
+                if (keysPressed['s'] || keysPressed['arrowdown']) moveY += 1;
+                if (keysPressed['a'] || keysPressed['arrowleft']) moveX -= 1;
+                if (keysPressed['d'] || keysPressed['arrowright']) moveX += 1;
+
+                if (joystick.active) {
+                    const dx = joystick.stick.x - joystick.base.x; const dy = joystick.stick.y - joystick.base.y;
+                    const dist = Math.hypot(dx, dy);
+                    if (dist > 5) { moveX = dx / joystick.maxRadius; moveY = dy / joystick.maxRadius; }
+                }
+                
+                const magnitude = Math.hypot(moveX, moveY);
+                if (magnitude > 1) { moveX /= magnitude; moveY /= magnitude; }
+                
+                this.x += moveX * this.stats.speed; this.y += moveY * this.stats.speed;
+                this.x = Math.max(this.radius, Math.min(canvas.width - this.radius, this.x));
+                this.y = Math.max(this.radius, Math.min(canvas.height - this.radius, this.y));
+            }
+
+            shoot() {
+                const nearestEnemy = findNearestEnemy(this, this.x, this.y);
+                if (!nearestEnemy) return;
+                const angle = Math.atan2(nearestEnemy.y - this.y, nearestEnemy.x - this.x);
+                const spread = Math.PI / 12;
+                for (let i = 0; i < this.stats.projectileCount; i++) {
+                    const offsetAngle = (i - (this.stats.projectileCount - 1) / 2) * spread;
+                    const finalAngle = angle + offsetAngle;
+                    const velocity = { x: Math.cos(finalAngle) * this.stats.projectileSpeed, y: Math.sin(finalAngle) * this.stats.projectileSpeed };
+                    gameState.playerBullets.push(new Projectile(this.x, this.y, 5, '#00f2ff', velocity, this.stats.damage, this));
+                }
+            }
+            
+            takeDamage(amount) {
+                if (this.invincibleTimer > 0) return;
+                this.hp -= amount; this.invincibleTimer = 30;
+                if (this.hp <= 0) { this.hp = 0; gameOver(); }
+            }
+
+            gainExp(amount) { this.exp += amount; this.score += amount; }
+            
+            levelUp() {
+                this.level++; this.exp -= this.expToNextLevel;
+                this.expToNextLevel = Math.floor(100 * Math.pow(1.2, this.level));
+                this.hp = this.stats.maxHp;
+                showUpgradeModal();
+            }
+
+            draw() {
+                if (this.invincibleTimer > 0 && Math.floor(this.invincibleTimer / 3) % 2 === 0) ctx.globalAlpha = 0.5;
+                super.draw();
+                ctx.globalAlpha = 1.0;
+            }
+        }
+
+        class Enemy extends Entity {
+            constructor(x, y, radius, color, stats) {
+                super(x, y, radius, color);
+                this.baseColor = color;
+                this.stats = stats;
+                this.hp = this.stats.hp;
+                this.shootCooldown = Math.random() * 120 + 60;
+                this.statusEffects = [];
+            }
+            
+            takeDamage(amount, sourcePlayer) {
+                if (this.hp <= 0) return;
+                this.hp -= amount;
+                gameState.damageTexts.push(new DamageText(this.x, this.y, Math.round(amount), '#ffc107'));
+
+                if (this.hp <= 0) {
+                    gameState.expOrbs.push(new ExpOrb(this.x, this.y, this.stats.expValue));
+                } else {
+                    // Aplicar efeitos on-hit
+                    if (Math.random() < sourcePlayer.stats.burnChance) this.applyStatus('burn', 180, sourcePlayer.stats.burnDamage);
+                    if (Math.random() < sourcePlayer.stats.freezeChance) this.applyStatus('freeze', 90);
+                }
+            }
+
+            applyStatus(type, duration, damage = 0) {
+                const existingEffect = this.statusEffects.find(e => e.type === type);
+                if (existingEffect) {
+                    existingEffect.duration = Math.max(existingEffect.duration, duration);
+                } else {
+                    this.statusEffects.push({ type, duration, damage, timer: 0 });
+                }
+            }
+
+            update(player) {
+                this.updateStatusEffects();
+                const isFrozen = this.statusEffects.some(e => e.type === 'freeze');
+                if (isFrozen) return;
+
+                const dx = player.x - this.x; const dy = player.y - this.y;
+                const dist = Math.hypot(dx, dy);
+                if (dist > 80) { this.x += (dx / dist) * this.stats.speed; this.y += (dy / dist) * this.stats.speed; }
+                
+                if (this.shootCooldown > 0) this.shootCooldown--;
+                else { this.shoot(player); this.shootCooldown = 120; }
+            }
+
+            updateStatusEffects() {
+                for (let i = this.statusEffects.length - 1; i >= 0; i--) {
+                    const effect = this.statusEffects[i];
+                    effect.duration--;
+                    if (effect.type === 'burn') {
+                        effect.timer--;
+                        if (effect.timer <= 0) {
+                            this.takeDamage(effect.damage, gameState.player);
+                            effect.timer = 60; // Dano a cada segundo
+                        }
+                    }
+                    if (effect.duration <= 0) this.statusEffects.splice(i, 1);
+                }
+            }
+            
+            shoot(player) {
+                const angle = Math.atan2(player.y - this.y, player.x - this.x);
+                const velocity = { x: Math.cos(angle) * this.stats.projectileSpeed, y: Math.sin(angle) * this.stats.projectileSpeed };
+                gameState.enemyBullets.push(new Projectile(this.x, this.y, 6, this.baseColor, velocity, this.stats.damage, null));
+            }
+
+            draw() {
+                this.color = this.baseColor;
+                if (this.statusEffects.some(e => e.type === 'freeze')) this.color = '#87ceeb';
+                else if (this.statusEffects.some(e => e.type === 'burn')) this.color = '#ff6600';
+                super.draw();
+            }
+        }
+
+        class Projectile extends Entity {
+            constructor(x, y, radius, color, velocity, damage, owner) {
+                super(x, y, radius, color);
+                this.velocity = velocity;
+                this.damage = damage;
+                this.owner = owner; // Para saber quem atirou
+            }
+            update() { this.x += this.velocity.x; this.y += this.velocity.y; }
+        }
+        
+        class ExpOrb extends Entity {
+            constructor(x, y, value) { super(x, y, 4, '#ffdd00'); this.value = value; }
+        }
+
+        class DamageText {
+            constructor(x, y, text, color) {
+                this.x = x + (Math.random() - 0.5) * 20;
+                this.y = y; this.text = text; this.color = color;
+                this.alpha = 1; this.duration = 60;
+            }
+            update() { this.y -= 0.5; this.duration--; this.alpha = this.duration / 60; }
+            draw() {
+                ctx.save();
+                ctx.globalAlpha = this.alpha;
+                ctx.fillStyle = this.color;
+                ctx.font = 'bold 16px Segoe UI';
+                ctx.fillText(this.text, this.x, this.y);
+                ctx.restore();
+            }
+        }
+
+        class VisualEffect {
+            constructor(x, y, width, height, color, duration) {
+                this.x = x; this.y = y; this.width = width; this.height = height;
+                this.color = color; this.duration = duration; this.alpha = 1;
+            }
+            update() { this.duration--; this.alpha = Math.max(0, this.duration / 15); }
+            draw() {
+                ctx.save();
+                ctx.globalAlpha = this.alpha;
+                ctx.fillStyle = this.color;
+                ctx.fillRect(this.x, this.y, this.width, this.height);
+                ctx.restore();
+            }
+        }
+        
+        // --- FUNÇÕES DO JOGO ---
+        
+        function init() {
+            gameState = {
+                player: new Player(canvas.width / 2, canvas.height / 2),
+                enemies: [], playerBullets: [], enemyBullets: [], expOrbs: [], damageTexts: [], visualEffects: [],
+                enemySpawnTimer: 120, gameTime: 0, isGameOver: false, isPaused: false
+            };
+            gameOverModal.style.display = 'none'; upgradeModal.style.display = 'none'; joystick.active = false;
+            if(gameState.animationFrameId) cancelAnimationFrame(gameState.animationFrameId);
+            gameLoop();
+        }
+        
+        function findNearestEnemy(player, x, y) {
+            let nearest = null, minDistance = Infinity;
+            gameState.enemies.forEach(enemy => {
+                if (enemy.hp <= 0) return;
+                const dist = Math.hypot(enemy.x - x, enemy.y - y);
+                if (dist < minDistance) { minDistance = dist; nearest = enemy; }
+            });
+            return nearest;
+        }
+
+        function handleEnemySpawning() {
+            if (gameState.enemySpawnTimer > 0) { gameState.enemySpawnTimer--; return; }
+            const difficulty = 1 + Math.floor(gameState.gameTime / 1200);
+            const enemyStats = {
+                hp: 10 * difficulty + Math.random() * 5 * difficulty, damage: 5 * difficulty,
+                speed: 0.8 + Math.random() * 0.4 * difficulty, projectileSpeed: 3 + 0.2 * difficulty,
+                expValue: 10 * difficulty
+            };
+            const radius = 12 + Math.random() * 5 * difficulty;
+            let x, y;
+            if (Math.random() < 0.5) {
+                x = Math.random() < 0.5 ? -radius : canvas.width + radius; y = Math.random() * canvas.height;
+            } else {
+                x = Math.random() * canvas.width; y = Math.random() < 0.5 ? -radius : canvas.height + radius;
+            }
+            const color = `hsl(${Math.random() * 60}, 100%, 50%)`;
+            gameState.enemies.push(new Enemy(x, y, radius, color, enemyStats));
+            gameState.enemySpawnTimer = Math.max(30, 120 / (difficulty * 0.5 + 1));
+        }
+        
+        function handleCollisions() {
+            const { player, enemies, playerBullets, enemyBullets, expOrbs } = gameState;
+            
+            for (let i = playerBullets.length - 1; i >= 0; i--) {
+                const bullet = playerBullets[i];
+                for (let j = enemies.length - 1; j >= 0; j--) {
+                    const enemy = enemies[j];
+                    if (Math.hypot(bullet.x - enemy.x, bullet.y - enemy.y) < bullet.radius + enemy.radius) {
+                        enemy.takeDamage(bullet.damage, player);
+                        playerBullets.splice(i, 1);
+                        
+                        // Lógica de Condutividade (Chain)
+                        if (Math.random() < player.stats.chainChance) {
+                            const nextTarget = findNearestEnemy(player, enemy.x, enemy.y);
+                            if (nextTarget && nextTarget !== enemy) {
+                                nextTarget.takeDamage(bullet.damage * 0.5, player); // 50% do dano
+                                gameState.visualEffects.push(new VisualEffect(enemy.x, enemy.y, nextTarget.x - enemy.x, nextTarget.y - enemy.y, '#ffffff', 10)); // Linha visual
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+
+            for (let i = enemyBullets.length - 1; i >= 0; i--) {
+                const bullet = enemyBullets[i];
+                if (Math.hypot(bullet.x - player.x, bullet.y - player.y) < bullet.radius + player.radius) {
+                    player.takeDamage(bullet.damage);
+                    enemyBullets.splice(i, 1);
+                    break;
+                }
+            }
+            
+            for (let i = expOrbs.length - 1; i >= 0; i--) {
+                const orb = expOrbs[i];
+                if (Math.hypot(orb.x - player.x, orb.y - player.y) < orb.radius + player.radius + 50) {
+                    player.gainExp(orb.value);
+                    expOrbs.splice(i, 1);
+                }
+            }
+        }
+        
+        function drawUI() {
+            const { player } = gameState;
+            ctx.fillStyle = '#333'; ctx.fillRect(20, 20, 200, 20);
+            ctx.fillStyle = '#e74c3c'; ctx.fillRect(20, 20, (player.hp / player.stats.maxHp) * 200, 20);
+            ctx.strokeStyle = 'white'; ctx.strokeRect(20, 20, 200, 20);
+            
+            ctx.fillStyle = '#333'; ctx.fillRect(20, 50, 200, 15);
+            ctx.fillStyle = '#f1c40f'; ctx.fillRect(20, 50, (player.exp / player.expToNextLevel) * 200, 15);
+            ctx.strokeStyle = 'white'; ctx.strokeRect(20, 50, 200, 15);
+            
+            ctx.fillStyle = 'white'; ctx.font = '16px Segoe UI';
+            ctx.fillText(`Nível: ${player.level}`, 230, 35);
+            ctx.fillText(`Pontos: ${player.score}`, 230, 62);
+
+            ctx.beginPath(); ctx.arc(joystick.base.x, joystick.base.y, joystick.maxRadius, 0, Math.PI * 2);
+            ctx.fillStyle = joystick.active ? 'rgba(128, 128, 128, 0.3)' : 'rgba(128, 128, 128, 0.15)'; ctx.fill();
+            if (joystick.active) { ctx.beginPath(); ctx.arc(joystick.stick.x, joystick.stick.y, joystick.stickRadius, 0, Math.PI * 2); ctx.fillStyle = 'rgba(128, 128, 128, 0.6)'; ctx.fill(); }
+        }
+
+        function gameOver() {
+            gameState.isGameOver = true;
+            finalScoreEl.textContent = gameState.player.score;
+            saveScore(gameState.player.score);
+            updateLeaderboardUI();
+            gameOverModal.style.display = 'flex';
+        }
+
+        function triggerLightning(target, damage) {
+            const radius = 80;
+            gameState.visualEffects.push(new VisualEffect(target.x - radius, 0, radius * 2, canvas.height, 'rgba(255, 255, 0, 0.3)', 15));
+            gameState.enemies.forEach(enemy => {
+                if (Math.hypot(enemy.x - target.x, enemy.y - target.y) < radius) {
+                    enemy.takeDamage(damage, gameState.player);
+                }
+            });
+        }
+        
+        // --- SISTEMA DE APRIMORAMENTO ---
+        const upgrades = [
+            { id: 'hp', name: '+20% HP Máximo', apply: (p) => p.stats.maxHp *= 1.2 },
+            { id: 'speed', name: '+10% Velocidade', apply: (p) => p.stats.speed *= 1.1 },
+            { id: 'damage', name: '+15% Dano', apply: (p) => p.stats.damage *= 1.15 },
+            { id: 'fireRate', name: '+15% Cadência de Tiro', apply: (p) => p.stats.fireRate = Math.max(5, p.stats.fireRate * 0.85) },
+            { id: 'multiShot', name: 'Tiro Múltiplo', apply: (p) => p.stats.projectileCount++ },
+            { id: 'burn', name: 'Tiros Incendiários (25%)', apply: (p) => { p.stats.burnChance += 0.25; p.stats.burnDamage = p.stats.damage * 0.2; }},
+            { id: 'freeze', name: 'Tiros Congelantes (15%)', apply: (p) => p.stats.freezeChance += 0.15 },
+            { id: 'chain', name: 'Tiros Condutores (25%)', apply: (p) => p.stats.chainChance += 0.25 },
+            { id: 'lightning', name: 'Relâmpago', apply: (p) => p.stats.lightning.active = true },
+        ];
+        
+        function showUpgradeModal() {
+            gameState.isPaused = true;
+            upgradeOptionsContainer.innerHTML = '';
+            const availableUpgrades = [...upgrades];
+            const chosenUpgrades = [];
+            for (let i = 0; i < 3 && availableUpgrades.length > 0; i++) {
+                const randIndex = Math.floor(Math.random() * availableUpgrades.length);
+                chosenUpgrades.push(availableUpgrades.splice(randIndex, 1)[0]);
+            }
+            chosenUpgrades.forEach(upgrade => {
+                const button = document.createElement('button');
+                button.textContent = upgrade.name;
+                button.onclick = () => selectUpgrade(upgrade);
+                upgradeOptionsContainer.appendChild(button);
+            });
+            upgradeModal.style.display = 'flex';
+        }
+
+        function selectUpgrade(upgrade) {
+            upgrade.apply(gameState.player);
+            gameState.player.hp = gameState.player.stats.maxHp;
+            upgradeModal.style.display = 'none';
+            gameState.isPaused = false;
+            gameLoop();
+        }
+        
+        // --- LOOP PRINCIPAL DO JOGO ---
+        function gameLoop() {
+            if (gameState.isGameOver || gameState.isPaused) return;
+
+            gameState.gameTime++;
+            handleEnemySpawning();
+
+            gameState.player.update();
+            gameState.enemies.forEach(e => e.update(gameState.player));
+            [...gameState.playerBullets, ...gameState.enemyBullets].forEach(b => b.update());
+            gameState.damageTexts.forEach(dt => dt.update());
+            gameState.visualEffects.forEach(vfx => vfx.update());
+            
+            handleCollisions();
+
+            // Limpeza de entidades
+            gameState.playerBullets = gameState.playerBullets.filter(b => b.x > 0 && b.x < canvas.width && b.y > 0 && b.y < canvas.height);
+            gameState.enemyBullets = gameState.enemyBullets.filter(b => b.x > 0 && b.x < canvas.width && b.y > 0 && b.y < canvas.height);
+            gameState.enemies = gameState.enemies.filter(e => e.hp > 0);
+            gameState.damageTexts = gameState.damageTexts.filter(dt => dt.duration > 0);
+            gameState.visualEffects = gameState.visualEffects.filter(vfx => vfx.duration > 0);
+
+            // Desenho
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            gameState.visualEffects.forEach(vfx => vfx.draw());
+            gameState.expOrbs.forEach(orb => orb.draw());
+            gameState.player.draw();
+            gameState.enemies.forEach(e => e.draw());
+            gameState.playerBullets.forEach(b => b.draw());
+            gameState.enemyBullets.forEach(b => b.draw());
+            gameState.damageTexts.forEach(dt => dt.draw());
+            drawUI();
+            
+            gameState.animationFrameId = requestAnimationFrame(gameLoop);
+        }
+
+        restartButton.addEventListener('click', init);
+        
+        function loadLeaderboard() {
+            try { return JSON.parse(localStorage.getItem('si_highscores')) || []; } catch { return []; }
+        }
+        function saveScore(score) {
+            const list = loadLeaderboard();
+            list.push({ score, date: Date.now() });
+            list.sort((a, b) => b.score - a.score);
+            const trimmed = list.slice(0, 10);
+            localStorage.setItem('si_highscores', JSON.stringify(trimmed));
+        }
+        function updateLeaderboardUI() {
+            const list = loadLeaderboard();
+            leaderboardListEl.innerHTML = '';
+            list.forEach((entry, idx) => {
+                const li = document.createElement('li');
+                li.textContent = `#${idx + 1} - ${entry.score}`;
+                leaderboardListEl.appendChild(li);
+            });
+        }
+        updateLeaderboardUI();
+        init();
+    </script>
+</body>
+</html>
